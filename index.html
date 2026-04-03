@@ -423,51 +423,71 @@ scene.add(fillLight);
 // ═══════════════════════════════════════════════════
 //  ORBIT CONTROLS (manual — no OrbitControls import)
 // ═══════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════
+//  ORBIT CONTROLS
+// ═══════════════════════════════════════════════════
 let isDragging = false, isRightDrag = false;
 let lastX = 0, lastY = 0;
-let spherical = { theta: 0.8, phi: 0.9, radius: 900 };
+let spherical = { theta: 0.8, phi: 0.75, radius: 900 };
 let target = new THREE.Vector3(550, 0, 220);
 
 function updateCamera() {
-  const x = target.x + spherical.radius * Math.sin(spherical.phi) * Math.sin(spherical.theta);
-  const y = target.y + spherical.radius * Math.cos(spherical.phi);
-  const z = target.z + spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta);
-  camera.position.set(x, y, z);
+  const sinPhi = Math.sin(spherical.phi);
+  const cosPhi = Math.cos(spherical.phi);
+  const sinThe = Math.sin(spherical.theta);
+  const cosThe = Math.cos(spherical.theta);
+  camera.position.set(
+    target.x + spherical.radius * sinPhi * sinThe,
+    target.y + spherical.radius * cosPhi,
+    target.z + spherical.radius * sinPhi * cosThe
+  );
   camera.lookAt(target);
+  camera.updateProjectionMatrix();
 }
 
-wrap.addEventListener('mousedown', e => {
+// Mouse
+canvas.addEventListener('mousedown', e => {
   isDragging = true;
   isRightDrag = e.button === 2;
   lastX = e.clientX; lastY = e.clientY;
   wrap.classList.add('grabbing');
   e.preventDefault();
+}, { passive: false });
+
+window.addEventListener('mouseup', () => {
+  isDragging = false;
+  wrap.classList.remove('grabbing');
 });
-window.addEventListener('mouseup', () => { isDragging = false; wrap.classList.remove('grabbing'); });
+
 window.addEventListener('mousemove', e => {
   if (!isDragging) return;
-  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
   lastX = e.clientX; lastY = e.clientY;
+
   if (isRightDrag) {
-    // Pan
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
-    right.crossVectors(new THREE.Vector3().subVectors(target, camera.position), up).normalize();
-    const panSpeed = spherical.radius * 0.001;
-    target.addScaledVector(right, -dx * panSpeed);
-    target.y += dy * panSpeed;
+    // Pan — move target in the camera's right/up plane
+    const camDir = new THREE.Vector3().subVectors(target, camera.position).normalize();
+    const right  = new THREE.Vector3().crossVectors(camDir, camera.up).normalize();
+    const up     = new THREE.Vector3().crossVectors(right, camDir).normalize();
+    const speed  = spherical.radius * 0.0008;
+    target.addScaledVector(right, -dx * speed);
+    target.addScaledVector(up,     dy * speed);
   } else {
-    spherical.theta -= dx * 0.006;
-    spherical.phi = Math.max(0.05, Math.min(Math.PI * 0.85, spherical.phi - dy * 0.006));
+    // Orbit
+    spherical.theta -= dx * 0.005;
+    spherical.phi    = Math.max(0.04, Math.min(Math.PI * 0.88, spherical.phi - dy * 0.005));
   }
   updateCamera();
 });
-wrap.addEventListener('wheel', e => {
-  spherical.radius = Math.max(80, Math.min(3000, spherical.radius + e.deltaY * 0.5));
+
+canvas.addEventListener('wheel', e => {
+  spherical.radius = Math.max(60, Math.min(4000, spherical.radius + e.deltaY * 0.6));
   updateCamera();
   e.preventDefault();
 }, { passive: false });
-wrap.addEventListener('contextmenu', e => e.preventDefault());
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 // ═══════════════════════════════════════════════════
 //  RESIZE
@@ -556,28 +576,6 @@ function buildWallSegment(x1, y1, x2, y2, thickness, height, color) {
   return mesh;
 }
 
-// Door arch — a thin curved tube over a doorway
-function addDoorArch(x, z, spanW, wallT, color, group) {
-  const archH = wallHeight * 0.65; // door height
-  const archR = spanW / 2;
-  // Door frame jambs
-  [[x, archH/2], [x+spanW, archH/2]].forEach(([jx, jy]) => {
-    const jamb = new THREE.Mesh(
-      new THREE.BoxGeometry(3, archH, wallT + 2),
-      new THREE.MeshLambertMaterial({ color: new THREE.Color('#c0c8d8') })
-    );
-    jamb.position.set(jx, jy, z);
-    group.add(jamb);
-  });
-  // Semi-circular arch top using a torus half
-  const torusGeo = new THREE.TorusGeometry(archR, 2, 8, 20, Math.PI);
-  const torusMat = new THREE.MeshLambertMaterial({ color: new THREE.Color('#c0c8d8') });
-  const torus = new THREE.Mesh(torusGeo, torusMat);
-  torus.position.set(x + archR, archH, z);
-  torus.rotation.z = Math.PI; // arc opens downward
-  group.add(torus);
-}
-
 function addTextLabel(text, x, y, z, color) {
   // Use canvas texture for text
   const cv = document.createElement('canvas');
@@ -643,267 +641,223 @@ function build3D(data) {
   // Process elements
   for (const el of els) {
     const col = el.color || '#3b82f6';
+    const label = (el.label || '').trim();
 
     switch (el.type) {
 
       case 'wall': {
         const t = el.thickness || 6;
-        const mesh = buildWallSegment(el.x1, el.y1, el.x2, el.y2, t, wallHeight, col);
-        mesh.userData = { type: 'wall', el };
-        groups.walls.add(mesh);
+        groups.walls.add(buildWallSegment(el.x1, el.y1, el.x2, el.y2, t, wallHeight, col));
         break;
       }
 
       case 'cubicle': {
         const w = el.w || 80, h = el.h || 60;
-        const label = (el.label || '').trim();
-
-        // Detect lockers/small elements (tiny unlabeled amber squares at bottom)
-        const isLocker = !label && el.w <= 30 && col === '#f59e0b';
-        // Detect cubbies
-        const isCubby  = label.toLowerCase().includes('cubb');
-        // Detect testing clusters — unlabeled purple medium rectangles
-        const isTestingCluster = !label && col === '#7c3aed' && el.w >= 50;
-        // Detect thin door-frame elements (very thin, no label)
-        const isDoorFrame = !label && el.w <= 12;
+        // Locker: amber, unlabeled, w<=30, h<=50
+        const isLocker = !label && col === '#f59e0b' && w <= 30 && h <= 50;
+        // Thin post: w<=12
+        const isDoorFrame = w <= 12 && !label;
+        // Testing cluster: purple, unlabeled, large
+        const isTestingCluster = !label && col === '#7c3aed' && w >= 50;
 
         if (isLocker) {
-          // Lockers: tall narrow boxes with proper height
-          const lockerH = wallHeight * 0.85;
-          const locker = buildBox(el.x, el.y, w, h, lockerH, col, 1);
-          // Door line detail
-          const lineGeo = new THREE.BoxGeometry(w * 0.9, lockerH * 0.6, 1);
-          const lineMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(darken(col, 0.5)) });
-          const line = new THREE.Mesh(lineGeo, lineMat);
-          line.position.set(el.x + w/2, lockerH * 0.6, el.y + h/2);
-          groups.rooms.add(locker);
-          groups.rooms.add(line);
+          const lkH = wallHeight * 0.9;
+          const body = buildBox(el.x, el.y, w, h, lkH, col, 1);
+          body.castShadow = true;
+          groups.rooms.add(body);
+          // Mid shelf
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(w-2,1.5,h-2),
+            new THREE.MeshLambertMaterial({color:new THREE.Color(darken(col,0.5))}));
+          shelf.position.set(el.x+w/2, lkH*0.5, el.y+h/2);
+          groups.rooms.add(shelf);
+          // Door panels
+          [0.25,0.75].forEach(frac => {
+            const face = new THREE.Mesh(new THREE.BoxGeometry(w*0.85,lkH*0.38,1),
+              new THREE.MeshLambertMaterial({color:new THREE.Color(darken(col,0.4))}));
+            face.position.set(el.x+w/2, lkH*frac, el.y+h-1);
+            groups.rooms.add(face);
+          });
           break;
         }
 
         if (isDoorFrame) {
-          // Door frame / arch indicator — render as a thin upright column
-          const frameH = wallHeight;
-          const frame = buildBox(el.x, el.y, w, h, frameH, col, 0.6);
-          groups.rooms.add(frame);
+          groups.rooms.add(buildBox(el.x, el.y, w, h, wallHeight*0.85, col, 0.7));
           break;
         }
 
-        // Standard room: four walls + tinted floor
-        const wallT = Math.max(extrudeDepth, 6);
-        const wCol  = isTestingCluster ? '#7c3aed' : col;
-
-        // Top wall — leave a door gap (middle third of bottom wall open)
-        const doorW = Math.min(40, w * 0.35);
-        const doorOff = (w - doorW) / 2;
-
-        // All four walls solid; bottom has a door gap represented by two segments
-        const tw = buildWallSegment(el.x,   el.y,   el.x+w, el.y,   wallT, wallHeight, wCol);
-        // Bottom wall: two segments leaving gap in middle for door
-        const bl = buildWallSegment(el.x,         el.y+h, el.x+doorOff,   el.y+h, wallT, wallHeight, wCol);
-        const br = buildWallSegment(el.x+doorOff+doorW, el.y+h, el.x+w, el.y+h, wallT, wallHeight, wCol);
-        // Door lintel above gap
-        const lintelGeo = new THREE.BoxGeometry(doorW, wallHeight * 0.3, wallT);
-        const lintelMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(wCol), transparent: true, opacity: 0.5 });
-        const lintel = new THREE.Mesh(lintelGeo, lintelMat);
-        lintel.position.set(el.x + doorOff + doorW/2, wallHeight * 0.85, el.y + h);
-        groups.rooms.add(lintel);
-
-        const lw = buildWallSegment(el.x,   el.y,   el.x,   el.y+h, wallT, wallHeight, wCol);
-        const rw = buildWallSegment(el.x+w, el.y,   el.x+w, el.y+h, wallT, wallHeight, wCol);
-
-        // Room floor tint
-        const roomFloor = buildBox(el.x, el.y, w, h, 1.5, col, 0.2, false);
-        roomFloor.position.y = 0.5;
-
-        [tw,bl,br,lw,rw,roomFloor].forEach(m => { m.userData={type:'room',el}; groups.rooms.add(m); });
-
-        // Room label
-        if (label) {
-          const lbl = addTextLabel(label, el.x+w/2, el.y+h/2, 2, col);
-          groups.labels.add(lbl);
+        if (isTestingCluster) {
+          const wT = 6;
+          groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x+w, el.y,   wT, wallHeight, col));
+          groups.rooms.add(buildWallSegment(el.x,   el.y+h, el.x+w, el.y+h, wT, wallHeight, col));
+          groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x,   el.y+h, wT, wallHeight, col));
+          groups.rooms.add(buildWallSegment(el.x+w, el.y,   el.x+w, el.y+h, wT, wallHeight, col));
+          const rf = buildBox(el.x, el.y, w, h, 1.5, col, 0.12, false);
+          rf.position.y = 0.5;
+          groups.rooms.add(rf);
+          // Carrel dividers for desks inside
+          const inside = els.filter(d =>
+            d.type==='desk' &&
+            d.x>=el.x && d.x+d.w<=el.x+w &&
+            d.y>=el.y && d.y+d.h<=el.y+h
+          );
+          const dH2 = wallHeight*0.55, dT = 3;
+          const dCol = darken(col, 0.3);
+          const rows = {};
+          inside.forEach(d => {
+            const row = Math.round(d.y/5)*5;
+            if(!rows[row]) rows[row]=[];
+            rows[row].push(d);
+          });
+          Object.values(rows).forEach(row => {
+            row.sort((a,b)=>a.x-b.x);
+            row.forEach((d,i) => {
+              // Back panel
+              groups.furniture.add(buildWallSegment(d.x, d.y, d.x+d.w, d.y, dT, dH2, dCol));
+              // Side divider
+              if(i < row.length-1)
+                groups.furniture.add(buildWallSegment(d.x+d.w, d.y, d.x+d.w, d.y+d.h, dT, dH2, dCol));
+            });
+          });
+          break;
         }
 
-        // Auto-place door arch in the gap
-        addDoorArch(el.x + doorOff, el.y + h, doorW, wallT, col, groups.rooms);
-
+        // Standard room — solid walls, no doors
+        const wallT = Math.max(extrudeDepth, 6);
+        groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x+w, el.y,   wallT, wallHeight, col));
+        groups.rooms.add(buildWallSegment(el.x,   el.y+h, el.x+w, el.y+h, wallT, wallHeight, col));
+        groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x,   el.y+h, wallT, wallHeight, col));
+        groups.rooms.add(buildWallSegment(el.x+w, el.y,   el.x+w, el.y+h, wallT, wallHeight, col));
+        const roomFloor = buildBox(el.x, el.y, w, h, 1.5, col, 0.18, false);
+        roomFloor.position.y = 0.5;
+        groups.rooms.add(roomFloor);
+        if (label) groups.labels.add(addTextLabel(label, el.x+w/2, el.y+h/2, 2, col));
         break;
       }
 
       case 'desk': {
-        const w = el.w || 60, h = el.h || 40;
-        const deskH = 14;
-        // Surface
-        const surf = buildBox(el.x, el.y, w, h, deskH, col, 1);
+        const w = el.w||60, h = el.h||40, dH = 13;
+        const surf = buildBox(el.x, el.y, w, h, dH, col, 1);
         surf.castShadow = true;
-        // Legs (4 corners)
         [[3,3],[w-7,3],[3,h-7],[w-7,h-7]].forEach(([lx,ly]) => {
-          const legGeo = new THREE.BoxGeometry(4, deskH, 4);
-          const legMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(darken(col, 0.45)) });
-          const leg = new THREE.Mesh(legGeo, legMat);
-          leg.position.set(el.x+lx+2, deskH/2, el.y+ly+2);
-          leg.castShadow = true;
-          groups.furniture.add(leg);
+          const lg = new THREE.Mesh(new THREE.BoxGeometry(3,dH,3),
+            new THREE.MeshLambertMaterial({color:new THREE.Color(darken(col,0.45))}));
+          lg.position.set(el.x+lx+1.5, dH/2, el.y+ly+1.5);
+          groups.furniture.add(lg);
         });
-        // Monitor bump on back edge
-        const monW = Math.min(w*0.6, 30), monH = 10, monD = 2;
-        const monGeo = new THREE.BoxGeometry(monW, monH, monD);
-        const monMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(darken(col, 0.6)) });
-        const mon = new THREE.Mesh(monGeo, monMat);
-        mon.position.set(el.x+w/2, deskH + monH/2, el.y + 4);
-        mon.castShadow = true;
-        groups.furniture.add(mon);
-        groups.furniture.add(surf);
-        if (el.label) {
-          const lbl = addTextLabel(el.label, el.x+w/2, el.y+h/2, deskH+2, col);
-          groups.labels.add(lbl);
-        }
+        const monW = Math.min(w*0.55,28);
+        const mon = new THREE.Mesh(new THREE.BoxGeometry(monW,10,2),
+          new THREE.MeshLambertMaterial({color:new THREE.Color(darken(col,0.6))}));
+        mon.position.set(el.x+w/2, dH+5, el.y+3);
+        groups.furniture.add(mon, surf);
+        if (label) groups.labels.add(addTextLabel(label, el.x+w/2, el.y+h/2, dH+2, col));
         break;
       }
 
       case 'chair': {
-        const r = (el.w || 20) / 2;
-        const cx = el.x+r, cy = el.y+r;
-        // Seat
-        const seatGeo = new THREE.CylinderGeometry(r*0.75, r*0.75, 4, 16);
-        const seatMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) });
-        const seat = new THREE.Mesh(seatGeo, seatMat);
-        seat.position.set(cx, 11, cy);
-        seat.castShadow = true;
-        // Back rest
-        const backGeo = new THREE.BoxGeometry(r*1.4, 8, 2);
-        const backMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) });
-        const back = new THREE.Mesh(backGeo, backMat);
-        back.position.set(cx, 17, cy - r*0.6);
-        back.castShadow = true;
-        // Pole
-        const poleGeo = new THREE.CylinderGeometry(1.5, 1.5, 9, 8);
-        const poleMat = new THREE.MeshLambertMaterial({ color: 0x888888 });
-        const pole = new THREE.Mesh(poleGeo, poleMat);
-        pole.position.set(cx, 5, cy);
-        groups.furniture.add(seat, back, pole);
+        const r = (el.w||20)/2, cx = el.x+r, cy = el.y+r;
+        const seat = new THREE.Mesh(new THREE.CylinderGeometry(r*0.75,r*0.75,4,16),
+          new THREE.MeshLambertMaterial({color:new THREE.Color(col)}));
+        seat.position.set(cx,11,cy);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(r*1.4,8,2),
+          new THREE.MeshLambertMaterial({color:new THREE.Color(col)}));
+        back.position.set(cx,17,cy-r*0.6);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.5,1.5,9,8),
+          new THREE.MeshLambertMaterial({color:0x888888}));
+        pole.position.set(cx,5,cy);
+        groups.furniture.add(seat,back,pole);
         break;
       }
 
       case 'table': {
         const w = el.w||80, h = el.h||40;
-        const tblH = 14;
-        const tbl = buildBox(el.x, el.y, w, h, tblH, col, 1);
+        const tbl = buildBox(el.x, el.y, w, h, 13, col, 1);
         tbl.castShadow = true;
         groups.furniture.add(tbl);
-        if (el.label) {
-          const lbl = addTextLabel(el.label, el.x+w/2, el.y+h/2, tblH+2, col);
-          groups.labels.add(lbl);
-        }
+        if (label) groups.labels.add(addTextLabel(label, el.x+w/2, el.y+h/2, 15, col));
         break;
       }
 
       case 'stairs': {
-        const w = el.w||100, h = el.h||120;
-        const nSteps = 10;
-        const maxStepH = wallHeight * 0.7;
-        // Surrounding enclosure walls
-        const encCol = col;
-        const encT = 5;
-        groups.rooms.add(buildWallSegment(el.x, el.y, el.x+w, el.y, encT, wallHeight, encCol));
-        groups.rooms.add(buildWallSegment(el.x, el.y, el.x, el.y+h, encT, wallHeight, encCol));
-        groups.rooms.add(buildWallSegment(el.x+w, el.y, el.x+w, el.y+h, encT, wallHeight, encCol));
-        // Steps rising from front to back
-        for (let s = 0; s < nSteps; s++) {
-          const stepDepth = h / nSteps;
-          const stepH = maxStepH * (s+1) / nSteps;
-          const geo = new THREE.BoxGeometry(w-encT*2, stepH, stepDepth);
-          const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) });
-          const mesh = new THREE.Mesh(geo, mat);
-          mesh.position.set(el.x+w/2, stepH/2, el.y + s*stepDepth + stepDepth/2);
-          mesh.castShadow = true;
-          groups.rooms.add(mesh);
+        const w = el.w||100, h = el.h||120, nS = 10, maxH = wallHeight*0.7, eT = 5;
+        groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x+w, el.y,   eT, wallHeight, col));
+        groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x,   el.y+h, eT, wallHeight, col));
+        groups.rooms.add(buildWallSegment(el.x+w, el.y,   el.x+w, el.y+h, eT, wallHeight, col));
+        for (let s=0; s<nS; s++) {
+          const sH = maxH*(s+1)/nS;
+          const step = new THREE.Mesh(new THREE.BoxGeometry(w-eT*2, sH, h/nS),
+            new THREE.MeshLambertMaterial({color:new THREE.Color(col)}));
+          step.position.set(el.x+w/2, sH/2, el.y+s*(h/nS)+h/(nS*2));
+          step.castShadow = true;
+          groups.rooms.add(step);
         }
-        // Door opening at the front bottom — arch
-        addDoorArch(el.x + w*0.25, el.y, w*0.5, encT, col, groups.rooms);
-        if (el.label) groups.labels.add(addTextLabel(el.label, el.x+w/2, el.y+h/2, wallHeight+2, col));
+        if (label) groups.labels.add(addTextLabel(label, el.x+w/2, el.y+h/2, wallHeight+2, col));
         break;
       }
 
       case 'elevator': {
-        const w = el.w||80, h = el.h||80;
-        const elvH = wallHeight * 0.95;
-        // Walls
-        const eT = 5;
-        groups.rooms.add(buildWallSegment(el.x, el.y, el.x+w, el.y, eT, elvH, col));
-        groups.rooms.add(buildWallSegment(el.x, el.y, el.x, el.y+h, eT, elvH, col));
-        groups.rooms.add(buildWallSegment(el.x+w, el.y, el.x+w, el.y+h, eT, elvH, col));
-        groups.rooms.add(buildWallSegment(el.x, el.y+h, el.x+w, el.y+h, eT, elvH, col));
-        // Door opening with sliding door panels
-        const dW = w * 0.45;
-        const dOff = (w - dW) / 2;
-        const panelGeo = new THREE.BoxGeometry(dW*0.46, elvH*0.8, eT*0.5);
-        const panelMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col), transparent: true, opacity: 0.4 });
-        [-1,1].forEach(side => {
-          const panel = new THREE.Mesh(panelGeo, panelMat);
-          panel.position.set(el.x + dOff + dW/2 + side*dW*0.25, elvH*0.4, el.y+h);
-          groups.rooms.add(panel);
-        });
-        // Up/down arrows on ceiling plate
-        const plateGeo = new THREE.BoxGeometry(w-eT*2, 3, h-eT*2);
-        const plateMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(darken(col, 0.2)) });
-        const plate = new THREE.Mesh(plateGeo, plateMat);
+        const w = el.w||80, h = el.h||80, elvH = wallHeight*0.95, eT = 5;
+        groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x+w, el.y,   eT, elvH, col));
+        groups.rooms.add(buildWallSegment(el.x,   el.y,   el.x,   el.y+h, eT, elvH, col));
+        groups.rooms.add(buildWallSegment(el.x+w, el.y,   el.x+w, el.y+h, eT, elvH, col));
+        groups.rooms.add(buildWallSegment(el.x,   el.y+h, el.x+w, el.y+h, eT, elvH, col));
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(w-eT*2,3,h-eT*2),
+          new THREE.MeshLambertMaterial({color:new THREE.Color(darken(col,0.2))}));
         plate.position.set(el.x+w/2, elvH, el.y+h/2);
         groups.rooms.add(plate);
-        if (el.label) groups.labels.add(addTextLabel(el.label, el.x+w/2, el.y+h/2, elvH+4, col));
+        if (label) groups.labels.add(addTextLabel(label, el.x+w/2, el.y+h/2, elvH+4, col));
         break;
       }
 
       case 'halfcircle': {
-        // In the floor plan this is a reception desk arc — rotation=90 means it faces sideways
-        // Render as a curved desk surface at proper height
-        const w = el.w || 60, h = el.h || 30;
-        const r = Math.max(w, h) / 2;
-        const deskH = 14;
-        // Arc shape using a half-cylinder
-        const geo = new THREE.CylinderGeometry(r, r, deskH, 24, 1, false, 0, Math.PI);
-        const mat = hexToThree(col, 0.9);
-        const mesh = new THREE.Mesh(geo, mat);
-        // Position at center, rotated to match the 2D rotation
-        const rot2D = (el.rotation || 0) * Math.PI / 180;
-        mesh.position.set(el.x + w/2, deskH/2, el.y + h/2);
-        mesh.rotation.y = rot2D + Math.PI/2;
-        mesh.castShadow = true;
-        groups.furniture.add(mesh);
-        // Desk surface cap
-        const capGeo = new THREE.BoxGeometry(r*2, 2, r);
-        const capMat = hexToThree(darken(col, 0.2), 1);
-        const cap = new THREE.Mesh(capGeo, capMat);
-        cap.position.set(el.x+w/2, deskH, el.y+h/2);
-        cap.rotation.y = rot2D;
-        groups.furniture.add(cap);
+        // Foyer reception desk: w=62 h=16 rotation=90
+        // Render as curved counter at desk height using arc segments
+        const span = el.w || 62;
+        const depth = el.h || 16;
+        const dH = 14;
+        const cx = el.x + span/2;
+        const cz = el.y + depth/2;
+        const r = span * 0.75;
+        const arcA = Math.PI * 0.55;
+        const startA = -arcA/2;
+        const segs = 10;
+        for (let i=0; i<segs; i++) {
+          const a = startA + (arcA/segs)*(i+0.5);
+          const segW = (arcA*r/segs)+1;
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(segW, dH, depth*0.8),
+            new THREE.MeshLambertMaterial({color:new THREE.Color(col)}));
+          seg.position.set(cx+Math.sin(a)*r*0.28, dH/2, cz+Math.cos(a)*r*0.28);
+          seg.rotation.y = -a;
+          seg.castShadow = true;
+          groups.furniture.add(seg);
+        }
+        // Flat top
+        const top = new THREE.Mesh(new THREE.BoxGeometry(span*0.85, 2, depth),
+          new THREE.MeshLambertMaterial({color:new THREE.Color(darken(col,0.25))}));
+        top.position.set(cx, dH+1, cz);
+        groups.furniture.add(top);
         break;
       }
 
       case 'circle': {
-        const w = el.w||60, h = el.h||60;
-        const r = Math.min(w,h)/2;
-        const pillH = 14;
-        const geo = new THREE.CylinderGeometry(r, r*0.95, pillH, 24);
-        const mat = hexToThree(col, el.fillOpacity || 0.85);
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(el.x+w/2, pillH/2, el.y+h/2);
-        mesh.castShadow = true;
-        groups.furniture.add(mesh);
+        const w = el.w||60, h = el.h||60, rr = Math.min(w,h)/2;
+        const pill = new THREE.Mesh(new THREE.CylinderGeometry(rr,rr*0.95,13,24),
+          hexToThree(col, el.fillOpacity||0.85));
+        pill.position.set(el.x+w/2, 6.5, el.y+h/2);
+        pill.castShadow = true;
+        groups.furniture.add(pill);
         break;
       }
 
       case 'zone': {
         const w = el.w||100, h = el.h||80;
-        const zone = buildBox(el.x, el.y, w, h, 3, col, el.fillOpacity||0.4, false);
-        zone.position.y = 1;
-        groups.furniture.add(zone);
-        if (el.label) groups.labels.add(addTextLabel(el.label, el.x+w/2, el.y+h/2, 5, col));
+        const z = buildBox(el.x, el.y, w, h, 3, col, el.fillOpacity||0.4, false);
+        z.position.y = 1;
+        groups.furniture.add(z);
+        if (label) groups.labels.add(addTextLabel(label, el.x+w/2, el.y+h/2, 5, col));
         break;
       }
     }
   }
-
   // Center camera on the model
   const cx = (minX+maxX)/2, cz = (minY+maxY)/2;
   target.set(cx, 0, cz);
