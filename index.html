@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OARS · 3D Floor Plan Viewer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;600;700&display=swap');
+
+  :root {
+    --bg: #080b12;
+    --panel: #0f1520;
+    --border: #1e2a3a;
+    --accent: #3b82f6;
+    --accent2: #10b981;
+    --text: #e2e8f0;
+    --muted: #4a6080;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Barlow', sans-serif;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    z-index: 10;
+  }
+  .badge {
+    font-size: 10px;
+    background: var(--accent);
+    color: #fff;
+    padding: 2px 8px;
+    border-radius: 2px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+  .badge3d {
+    background: linear-gradient(135deg, #7c3aed, #3b82f6);
+    font-size: 10px;
+    color: #fff;
+    padding: 2px 8px;
+    border-radius: 2px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+  header h1 {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 14px;
+    color: var(--accent);
+    letter-spacing: 2px;
+  }
+  .hbtn {
+    padding: 6px 14px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12px;
+    font-family: 'Barlow', sans-serif;
+    font-weight: 600;
+    transition: all 0.15s;
+  }
+  .hbtn:hover { border-color: var(--accent); color: var(--text); }
+  .hbtn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .hbtn.primary:hover { background: #2563eb; }
+
+  /* Main layout */
+  #main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* Sidebar */
+  #sidebar {
+    width: 220px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  .sp { padding: 14px; border-bottom: 1px solid var(--border); }
+  .sp-title {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: var(--muted);
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .ctrl-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: 11px;
+  }
+  .ctrl-row label { color: var(--muted); }
+  input[type=range] { width: 90px; accent-color: var(--accent); }
+  input[type=color] {
+    width: 26px; height: 26px;
+    border: none; border-radius: 3px;
+    background: none; cursor: pointer; padding: 0;
+  }
+  .view-btn {
+    width: 100%;
+    margin-bottom: 4px;
+    padding: 7px 10px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 11px;
+    font-family: 'Barlow', sans-serif;
+    font-weight: 600;
+    text-align: left;
+    transition: all 0.12s;
+  }
+  .view-btn:hover { border-color: var(--accent); color: var(--text); background: rgba(59,130,246,0.08); }
+  .view-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(59,130,246,0.15); }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 11px;
+  }
+  .toggle-row label { color: var(--muted); cursor: pointer; }
+  .toggle-row input[type=checkbox] { accent-color: var(--accent); cursor: pointer; }
+
+  /* Canvas */
+  #canvas-wrap {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    cursor: grab;
+  }
+  #canvas-wrap.grabbing { cursor: grabbing; }
+  #three-canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+  }
+
+  /* Drop overlay */
+  #drop-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(8,11,18,0.92);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    z-index: 100;
+    transition: opacity 0.3s;
+  }
+  #drop-overlay.hidden { opacity: 0; pointer-events: none; }
+  .drop-box {
+    width: 320px;
+    height: 180px;
+    border: 2px dashed var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    cursor: pointer;
+    transition: all 0.2s;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .drop-box:hover, .drop-box.drag-over {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(59,130,246,0.06);
+  }
+  .drop-box .icon { font-size: 40px; }
+  #drop-overlay h2 {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 18px;
+    color: var(--accent);
+    letter-spacing: 3px;
+  }
+  #drop-overlay p { color: var(--muted); font-size: 12px; text-align: center; max-width: 300px; }
+
+  /* HUD labels */
+  .hud {
+    position: absolute;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  #hud-controls {
+    bottom: 14px; left: 14px;
+    line-height: 1.8;
+  }
+  #hud-title {
+    top: 14px; left: 50%;
+    transform: translateX(-50%);
+    color: var(--accent);
+    letter-spacing: 2px;
+    font-size: 11px;
+  }
+
+  /* Loading */
+  #loading {
+    position: absolute;
+    inset: 0;
+    background: rgba(8,11,18,0.85);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    z-index: 50;
+    display: none;
+  }
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Stats bar */
+  #stats {
+    position: absolute;
+    top: 12px; right: 12px;
+    background: rgba(15,21,32,0.85);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.8;
+    pointer-events: none;
+    display: none;
+  }
+  #stats span { color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="badge">HPU</div>
+  <div class="badge3d">3D</div>
+  <h1>OARS · Floor Plan Viewer</h1>
+  <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+    <button class="hbtn" onclick="document.getElementById('file-in').click()">📂 Load JSON</button>
+    <button class="hbtn" onclick="resetCamera()">⌂ Reset View</button>
+    <button class="hbtn primary" onclick="screenshot()">📸 Screenshot</button>
+  </div>
+  <input type="file" id="file-in" accept=".json" style="display:none">
+</header>
+
+<div id="main">
+  <div id="sidebar">
+
+    <div class="sp">
+      <div class="sp-title">Camera View</div>
+      <button class="view-btn active" id="v-perspective" onclick="setView('perspective')">⬡ Perspective (3D)</button>
+      <button class="view-btn" id="v-isometric" onclick="setView('isometric')">◈ Isometric</button>
+      <button class="view-btn" id="v-top" onclick="setView('top')">⬜ Top Down (2D)</button>
+      <button class="view-btn" id="v-front" onclick="setView('front')">▭ Front</button>
+      <button class="view-btn" id="v-side" onclick="setView('side')">▯ Side</button>
+    </div>
+
+    <div class="sp">
+      <div class="sp-title">Wall Height</div>
+      <div class="ctrl-row">
+        <label>Height</label>
+        <input type="range" id="wall-h" min="10" max="120" value="40" oninput="updateWallHeight(+this.value);document.getElementById('wh-val').textContent=this.value">
+        <span id="wh-val" style="font-size:10px;color:var(--muted);min-width:24px">40</span>
+      </div>
+      <div class="ctrl-row">
+        <label>Extrude</label>
+        <input type="range" id="extrude" min="1" max="30" value="8" oninput="updateExtrude(+this.value);document.getElementById('ex-val').textContent=this.value">
+        <span id="ex-val" style="font-size:10px;color:var(--muted);min-width:24px">8</span>
+      </div>
+    </div>
+
+    <div class="sp">
+      <div class="sp-title">Scene</div>
+      <div class="toggle-row"><label for="t-floor">Show floor</label><input type="checkbox" id="t-floor" checked onchange="toggleFloor(this.checked)"></div>
+      <div class="toggle-row"><label for="t-ceiling">Show ceiling</label><input type="checkbox" id="t-ceiling" onchange="toggleCeiling(this.checked)"></div>
+      <div class="toggle-row"><label for="t-labels">Room labels</label><input type="checkbox" id="t-labels" checked onchange="toggleLabels(this.checked)"></div>
+      <div class="toggle-row"><label for="t-furniture">Furniture</label><input type="checkbox" id="t-furniture" checked onchange="toggleFurniture(this.checked)"></div>
+      <div class="toggle-row"><label for="t-shadows">Shadows</label><input type="checkbox" id="t-shadows" checked onchange="toggleShadows(this.checked)"></div>
+      <div class="toggle-row"><label for="t-wireframe">Wireframe</label><input type="checkbox" id="t-wireframe" onchange="toggleWireframe(this.checked)"></div>
+    </div>
+
+    <div class="sp">
+      <div class="sp-title">Lighting</div>
+      <div class="ctrl-row">
+        <label>Ambient</label>
+        <input type="range" id="amb-light" min="0" max="100" value="40" oninput="updateLighting(+this.value,'amb');document.getElementById('al-val').textContent=this.value+'%'">
+        <span id="al-val" style="font-size:10px;color:var(--muted)">40%</span>
+      </div>
+      <div class="ctrl-row">
+        <label>Sun</label>
+        <input type="range" id="sun-light" min="0" max="100" value="80" oninput="updateLighting(+this.value,'sun');document.getElementById('sl-val').textContent=this.value+'%'">
+        <span id="sl-val" style="font-size:10px;color:var(--muted)">80%</span>
+      </div>
+      <div class="ctrl-row">
+        <label>BG color</label>
+        <input type="color" id="bg-color" value="#080b12" oninput="renderer.setClearColor(this.value)">
+      </div>
+    </div>
+
+    <div class="sp">
+      <div class="sp-title">Export</div>
+      <button class="view-btn" onclick="screenshot()">📸 Save PNG</button>
+      <button class="view-btn" onclick="setView('top');setTimeout(screenshot,300)">🗺 Save Top-Down</button>
+      <button class="view-btn" onclick="setView('isometric');setTimeout(screenshot,300)">◈ Save Isometric</button>
+    </div>
+
+  </div>
+
+  <div id="canvas-wrap">
+    <canvas id="three-canvas"></canvas>
+
+    <!-- Drop overlay -->
+    <div id="drop-overlay">
+      <h2>3D FLOOR PLAN VIEWER</h2>
+      <p>Load your OARS Floor Plan JSON to generate an interactive 3D model</p>
+      <div class="drop-box" id="drop-zone">
+        <span class="icon">🏢</span>
+        <span>Drop JSON here or click to browse</span>
+        <span style="font-size:10px;color:var(--muted)">Export from the Floor Plan Editor</span>
+      </div>
+      <input type="file" id="file-in2" accept=".json" style="display:none">
+    </div>
+
+    <!-- Loading -->
+    <div id="loading">
+      <div class="spinner"></div>
+      <div style="font-family:'Share Tech Mono',monospace;font-size:12px;color:var(--accent);letter-spacing:2px">BUILDING 3D MODEL…</div>
+    </div>
+
+    <!-- HUD -->
+    <div class="hud" id="hud-title"></div>
+    <div class="hud" id="hud-controls">
+      🖱 Left drag: orbit &nbsp;·&nbsp; Right drag: pan &nbsp;·&nbsp; Scroll: zoom
+    </div>
+
+    <!-- Stats -->
+    <div id="stats"></div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════
+//  THREE.JS SETUP
+// ═══════════════════════════════════════════════════
+const canvas = document.getElementById('three-canvas');
+const wrap   = document.getElementById('canvas-wrap');
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x080b12);
+
+const scene = new THREE.Scene();
+
+// Camera
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 10000);
+camera.position.set(600, 500, 800);
+camera.lookAt(500, 0, 250);
+
+// Lights
+const ambLight = new THREE.AmbientLight(0xffffff, 0.4);
+scene.add(ambLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff5e0, 0.8);
+sunLight.position.set(800, 600, 400);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 2048;
+sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.camera.near = 1;
+sunLight.shadow.camera.far = 3000;
+sunLight.shadow.camera.left = -800;
+sunLight.shadow.camera.right = 800;
+sunLight.shadow.camera.top = 800;
+sunLight.shadow.camera.bottom = -800;
+scene.add(sunLight);
+
+const fillLight = new THREE.DirectionalLight(0xc0d8ff, 0.3);
+fillLight.position.set(-400, 300, -200);
+scene.add(fillLight);
+
+// ═══════════════════════════════════════════════════
+//  ORBIT CONTROLS (manual — no OrbitControls import)
+// ═══════════════════════════════════════════════════
+let isDragging = false, isRightDrag = false;
+let lastX = 0, lastY = 0;
+let spherical = { theta: 0.8, phi: 0.9, radius: 900 };
+let target = new THREE.Vector3(550, 0, 220);
+
+function updateCamera() {
+  const x = target.x + spherical.radius * Math.sin(spherical.phi) * Math.sin(spherical.theta);
+  const y = target.y + spherical.radius * Math.cos(spherical.phi);
+  const z = target.z + spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta);
+  camera.position.set(x, y, z);
+  camera.lookAt(target);
+}
+
+wrap.addEventListener('mousedown', e => {
+  isDragging = true;
+  isRightDrag = e.button === 2;
+  lastX = e.clientX; lastY = e.clientY;
+  wrap.classList.add('grabbing');
+  e.preventDefault();
+});
+window.addEventListener('mouseup', () => { isDragging = false; wrap.classList.remove('grabbing'); });
+window.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  if (isRightDrag) {
+    // Pan
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    right.crossVectors(new THREE.Vector3().subVectors(target, camera.position), up).normalize();
+    const panSpeed = spherical.radius * 0.001;
+    target.addScaledVector(right, -dx * panSpeed);
+    target.y += dy * panSpeed;
+  } else {
+    spherical.theta -= dx * 0.006;
+    spherical.phi = Math.max(0.05, Math.min(Math.PI * 0.85, spherical.phi - dy * 0.006));
+  }
+  updateCamera();
+});
+wrap.addEventListener('wheel', e => {
+  spherical.radius = Math.max(80, Math.min(3000, spherical.radius + e.deltaY * 0.5));
+  updateCamera();
+  e.preventDefault();
+}, { passive: false });
+wrap.addEventListener('contextmenu', e => e.preventDefault());
+
+// ═══════════════════════════════════════════════════
+//  RESIZE
+// ═══════════════════════════════════════════════════
+function resize() {
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ═══════════════════════════════════════════════════
+//  SCENE STATE
+// ═══════════════════════════════════════════════════
+let wallHeight = 40;
+let extrudeDepth = 8;
+let projectData = null;
+let groups = {
+  walls: new THREE.Group(),
+  rooms: new THREE.Group(),
+  furniture: new THREE.Group(),
+  floor: new THREE.Group(),
+  ceiling: new THREE.Group(),
+  labels: new THREE.Group(),
+};
+Object.values(groups).forEach(g => scene.add(g));
+
+// ═══════════════════════════════════════════════════
+//  COLOR UTILITIES
+// ═══════════════════════════════════════════════════
+function hexToThree(hex, opacity = 1) {
+  const c = new THREE.Color(hex || '#3b82f6');
+  return new THREE.MeshLambertMaterial({
+    color: c,
+    transparent: opacity < 1,
+    opacity,
+    side: THREE.FrontSide,
+  });
+}
+
+function darken(hex, amt = 0.3) {
+  const c = new THREE.Color(hex || '#3b82f6');
+  c.multiplyScalar(1 - amt);
+  return '#' + c.getHexString();
+}
+
+// ═══════════════════════════════════════════════════
+//  BUILD 3D MODEL
+// ═══════════════════════════════════════════════════
+function clearScene() {
+  Object.values(groups).forEach(g => {
+    while (g.children.length) {
+      const child = g.children[0];
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+        else child.material.dispose();
+      }
+      g.remove(child);
+    }
+  });
+}
+
+function buildBox(x, y, w, h, height, color, opacity = 1, castShadow = true) {
+  const geo = new THREE.BoxGeometry(w, height, h);
+  const mat = hexToThree(color, opacity);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x + w/2, height/2, y + h/2);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function buildWallSegment(x1, y1, x2, y2, thickness, height, color) {
+  const len = Math.hypot(x2-x1, y2-y1);
+  const angle = Math.atan2(y2-y1, x2-x1);
+  const geo = new THREE.BoxGeometry(len, height, thickness);
+  const mat = hexToThree(color, 1);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set((x1+x2)/2, height/2, (y1+y2)/2);
+  mesh.rotation.y = -angle;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function addTextLabel(text, x, y, z, color) {
+  // Use canvas texture for text
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 64;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = 'rgba(0,0,0,0)';
+  ctx.clearRect(0,0,256,64);
+  ctx.fillStyle = color || '#e2e8f0';
+  ctx.font = 'bold 18px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Truncate long labels
+  let t = text;
+  while (ctx.measureText(t).width > 240 && t.length > 3) t = t.slice(0,-1);
+  ctx.fillText(t, 128, 32);
+  const tex = new THREE.CanvasTexture(cv);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const geo = new THREE.PlaneGeometry(60, 15);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, z + 1, y);
+  mesh.rotation.x = -Math.PI / 2;
+  return mesh;
+}
+
+function build3D(data) {
+  clearScene();
+  projectData = data;
+  const els = data.elements || [];
+
+  // Find bounds for floor
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  const structural = ['wall','cubicle','stairs','elevator'];
+  for (const el of els) {
+    if (!structural.includes(el.type)) continue;
+    if (el.type==='wall') {
+      minX=Math.min(minX,el.x1,el.x2); maxX=Math.max(maxX,el.x1,el.x2);
+      minY=Math.min(minY,el.y1,el.y2); maxY=Math.max(maxY,el.y1,el.y2);
+    } else {
+      minX=Math.min(minX,el.x); maxX=Math.max(maxX,el.x+(el.w||80));
+      minY=Math.min(minY,el.y); maxY=Math.max(maxY,el.y+(el.h||60));
+    }
+  }
+  const floorW = maxX-minX+80, floorH = maxY-minY+80;
+  const floorX = minX-40, floorY = minY-40;
+
+  // Floor plane
+  const floorGeo = new THREE.BoxGeometry(floorW, 2, floorH);
+  const floorMat = new THREE.MeshLambertMaterial({ color: 0x1a2035 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.position.set(floorX+floorW/2, -1, floorY+floorH/2);
+  floor.receiveShadow = true;
+  groups.floor.add(floor);
+
+  // Ceiling (hidden by default)
+  const ceilGeo = new THREE.BoxGeometry(floorW, 2, floorH);
+  const ceilMat = new THREE.MeshLambertMaterial({ color: 0x1e2a40, transparent: true, opacity: 0.7 });
+  const ceil = new THREE.Mesh(ceilGeo, ceilMat);
+  ceil.position.set(floorX+floorW/2, wallHeight+1, floorY+floorH/2);
+  ceil.receiveShadow = true;
+  groups.ceiling.add(ceil);
+  groups.ceiling.visible = false;
+
+  // Process elements
+  for (const el of els) {
+    const col = el.color || '#3b82f6';
+
+    switch (el.type) {
+      case 'wall': {
+        const t = el.thickness || 6;
+        const mesh = buildWallSegment(el.x1, el.y1, el.x2, el.y2, t, wallHeight, col);
+        mesh.userData = { type: 'wall', el };
+        groups.walls.add(mesh);
+        break;
+      }
+
+      case 'cubicle': {
+        const w = el.w || 80, h = el.h || 60;
+        // Four walls of the room (thin)
+        const wallT = extrudeDepth;
+        const wallColor = col;
+        // Top wall
+        const tw = buildWallSegment(el.x, el.y, el.x+w, el.y, wallT, wallHeight, wallColor);
+        // Bottom wall
+        const bw = buildWallSegment(el.x, el.y+h, el.x+w, el.y+h, wallT, wallHeight, wallColor);
+        // Left wall
+        const lw = buildWallSegment(el.x, el.y, el.x, el.y+h, wallT, wallHeight, wallColor);
+        // Right wall
+        const rw = buildWallSegment(el.x+w, el.y, el.x+w, el.y+h, wallT, wallHeight, wallColor);
+        // Floor of room (slightly raised, tinted)
+        const roomFloor = buildBox(el.x, el.y, w, h, 1.5, col, 0.25, false);
+        roomFloor.position.y = 0.5;
+        [tw,bw,lw,rw,roomFloor].forEach(m => { m.userData={type:'room',el}; groups.rooms.add(m); });
+        // Label
+        if (el.label && groups.labels.visible !== false) {
+          const lbl = addTextLabel(el.label, el.x+w/2, el.y+h/2, 2, col);
+          groups.labels.add(lbl);
+        }
+        break;
+      }
+
+      case 'desk': {
+        const w = el.w || 60, h = el.h || 40;
+        // Desk surface
+        const desk = buildBox(el.x, el.y, w, h, 12, col, 0.9);
+        desk.userData = { type: 'furniture', el };
+        // Desk legs
+        [[4,4],[w-8,4],[4,h-8],[w-8,h-8]].forEach(([lx,ly]) => {
+          const legGeo = new THREE.BoxGeometry(4, 12, 4);
+          const legMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(darken(col, 0.4)) });
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.set(el.x+lx+2, 6, el.y+ly+2);
+          leg.castShadow = true;
+          groups.furniture.add(leg);
+        });
+        groups.furniture.add(desk);
+        if (el.label) {
+          const lbl = addTextLabel(el.label, el.x+w/2, el.y+h/2, 14, col);
+          groups.labels.add(lbl);
+        }
+        break;
+      }
+
+      case 'chair': {
+        const r = (el.w || 20) / 2;
+        const cx = el.x+r, cy = el.y+r;
+        const seatGeo = new THREE.CylinderGeometry(r*0.8, r*0.8, 4, 12);
+        const seatMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) });
+        const seat = new THREE.Mesh(seatGeo, seatMat);
+        seat.position.set(cx, 10, cy);
+        seat.castShadow = true;
+        seat.userData = { type: 'furniture', el };
+        groups.furniture.add(seat);
+        break;
+      }
+
+      case 'table': {
+        const w = el.w||80, h = el.h||40;
+        const tbl = buildBox(el.x, el.y, w, h, 8, col, 0.9);
+        tbl.userData = { type: 'furniture', el };
+        groups.furniture.add(tbl);
+        break;
+      }
+
+      case 'stairs': {
+        const w = el.w||100, h = el.h||120;
+        const steps = 8;
+        for (let s=0; s<steps; s++) {
+          const stepH = (wallHeight/2) / steps;
+          const stepGeo = new THREE.BoxGeometry(w, stepH*(s+1), h/steps);
+          const stepMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(col) });
+          const step = new THREE.Mesh(stepGeo, stepMat);
+          step.position.set(el.x+w/2, stepH*(s+1)/2, el.y + (h/steps)*s + h/(steps*2));
+          step.castShadow = true;
+          groups.rooms.add(step);
+        }
+        break;
+      }
+
+      case 'elevator': {
+        const w = el.w||80, h = el.h||80;
+        const elev = buildBox(el.x, el.y, w, h, wallHeight*0.9, col, 0.6);
+        elev.userData = { type: 'room', el };
+        groups.rooms.add(elev);
+        if (el.label) {
+          const lbl = addTextLabel(el.label, el.x+w/2, el.y+h/2, wallHeight, col);
+          groups.labels.add(lbl);
+        }
+        break;
+      }
+
+      case 'circle':
+      case 'halfcircle': {
+        const r = (el.w||60)/2;
+        const geo = new THREE.CylinderGeometry(r, r, 10, 24, 1, false,
+          el.type==='halfcircle' ? 0 : 0,
+          el.type==='halfcircle' ? Math.PI : Math.PI*2);
+        const mat = hexToThree(col, el.fillOpacity || 0.5);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(el.x+r, 5, el.y+r);
+        mesh.userData = { type: 'furniture', el };
+        groups.furniture.add(mesh);
+        break;
+      }
+
+      case 'zone': {
+        const w = el.w||100, h = el.h||80;
+        const zone = buildBox(el.x, el.y, w, h, 2, col, el.fillOpacity || 0.3, false);
+        zone.position.y = 0.5;
+        zone.userData = { type: 'furniture', el };
+        groups.furniture.add(zone);
+        if (el.label) {
+          const lbl = addTextLabel(el.label, el.x+w/2, el.y+h/2, 4, col);
+          groups.labels.add(lbl);
+        }
+        break;
+      }
+    }
+  }
+
+  // Center camera on the model
+  const cx = (minX+maxX)/2, cz = (minY+maxY)/2;
+  target.set(cx, 0, cz);
+  const span = Math.max(floorW, floorH);
+  spherical.radius = span * 1.2;
+  spherical.theta = 0.8;
+  spherical.phi = 0.75;
+  updateCamera();
+
+  // Update stats
+  const stats = document.getElementById('stats');
+  stats.style.display = 'block';
+  stats.innerHTML = `Project: <span>${data.title||'Floor Plan'}</span><br>Elements: <span>${els.length}</span><br>3D objects: <span>${scene.children.reduce((n,g)=>n+(g.children?g.children.length:0),0)}</span>`;
+
+  document.getElementById('hud-title').textContent = (data.title || 'OARS Floor Plan').toUpperCase();
+}
+
+// ═══════════════════════════════════════════════════
+//  CONTROLS
+// ═══════════════════════════════════════════════════
+function setView(v) {
+  document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('v-'+v).classList.add('active');
+
+  const span = spherical.radius;
+  const cx = target.x, cz = target.z;
+
+  if (v === 'perspective') {
+    camera.fov = 45; camera.updateProjectionMatrix();
+    spherical.theta = 0.8; spherical.phi = 0.75; spherical.radius = span;
+  } else if (v === 'isometric') {
+    camera.fov = 20; camera.updateProjectionMatrix();
+    spherical.theta = Math.PI/4; spherical.phi = Math.PI/4; spherical.radius = span * 1.5;
+  } else if (v === 'top') {
+    camera.fov = 45; camera.updateProjectionMatrix();
+    spherical.theta = 0; spherical.phi = 0.01; spherical.radius = span;
+  } else if (v === 'front') {
+    camera.fov = 45; camera.updateProjectionMatrix();
+    spherical.theta = 0; spherical.phi = Math.PI/2; spherical.radius = span;
+  } else if (v === 'side') {
+    camera.fov = 45; camera.updateProjectionMatrix();
+    spherical.theta = Math.PI/2; spherical.phi = Math.PI/2; spherical.radius = span;
+  }
+  updateCamera();
+}
+
+function resetCamera() {
+  spherical.theta = 0.8; spherical.phi = 0.75;
+  if (projectData) {
+    const els = projectData.elements || [];
+    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+    for (const el of els) {
+      if (el.type==='wall') { minX=Math.min(minX,el.x1,el.x2); maxX=Math.max(maxX,el.x1,el.x2); minY=Math.min(minY,el.y1,el.y2); maxY=Math.max(maxY,el.y1,el.y2); }
+      else if (el.x!==undefined) { minX=Math.min(minX,el.x); maxX=Math.max(maxX,el.x+(el.w||60)); minY=Math.min(minY,el.y); maxY=Math.max(maxY,el.y+(el.h||40)); }
+    }
+    target.set((minX+maxX)/2, 0, (minY+maxY)/2);
+    spherical.radius = Math.max(maxX-minX, maxY-minY) * 1.2;
+  }
+  updateCamera();
+}
+
+function updateWallHeight(v) {
+  wallHeight = v;
+  if (projectData) build3D(projectData);
+}
+function updateExtrude(v) {
+  extrudeDepth = v;
+  if (projectData) build3D(projectData);
+}
+
+function toggleFloor(v)     { groups.floor.visible = v; }
+function toggleCeiling(v)   { groups.ceiling.visible = v; }
+function toggleLabels(v)    { groups.labels.visible = v; }
+function toggleFurniture(v) { groups.furniture.visible = v; }
+function toggleShadows(v) {
+  renderer.shadowMap.enabled = v;
+  sunLight.castShadow = v;
+}
+function toggleWireframe(v) {
+  scene.traverse(obj => {
+    if (obj.isMesh && obj.material) {
+      if (Array.isArray(obj.material)) obj.material.forEach(m => m.wireframe = v);
+      else obj.material.wireframe = v;
+    }
+  });
+}
+
+function updateLighting(val, type) {
+  if (type === 'amb') ambLight.intensity = val / 100;
+  else sunLight.intensity = val / 100;
+}
+
+function screenshot() {
+  renderer.render(scene, camera);
+  const link = document.createElement('a');
+  link.download = (projectData?.title || 'OARS-3D') + '.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+// ═══════════════════════════════════════════════════
+//  FILE LOADING
+// ═══════════════════════════════════════════════════
+function loadJSON(file) {
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const data = JSON.parse(ev.target.result);
+      if (!Array.isArray(data.elements)) throw new Error('Invalid project file — use Export › Save Project from the Floor Plan Editor');
+      document.getElementById('drop-overlay').classList.add('hidden');
+      document.getElementById('loading').style.display = 'flex';
+      setTimeout(() => {
+        build3D(data);
+        document.getElementById('loading').style.display = 'none';
+      }, 100);
+    } catch(err) {
+      alert('Could not load file: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+document.getElementById('file-in').addEventListener('change', e => { if (e.target.files[0]) loadJSON(e.target.files[0]); e.target.value=''; });
+document.getElementById('file-in2').addEventListener('change', e => { if (e.target.files[0]) loadJSON(e.target.files[0]); e.target.value=''; });
+
+const dz = document.getElementById('drop-zone');
+dz.addEventListener('click', () => document.getElementById('file-in2').click());
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('drag-over');
+  const f = e.dataTransfer.files[0];
+  if (f && f.name.endsWith('.json')) loadJSON(f);
+  else alert('Please drop a .json project file from the Floor Plan Editor');
+});
+
+// Header load button
+document.getElementById('file-in').addEventListener('change', e => {
+  if (e.target.files[0]) loadJSON(e.target.files[0]);
+  e.target.value = '';
+});
+
+// ═══════════════════════════════════════════════════
+//  RENDER LOOP
+// ═══════════════════════════════════════════════════
+function animate() {
+  requestAnimationFrame(animate);
+  renderer.render(scene, camera);
+}
+animate();
+updateCamera();
+</script>
+</body>
+</html>
